@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget
 
 import app.utils.constants as app_constants
 from app.controllers.metadata_controller import MetadataController
-from app.models.metadata.metadata_structure import AboutXmlMod
+from app.models.metadata.metadata_structure import AboutXmlMod, ModType
 from app.utils.ignore_manager import IgnoreManager
 
 
@@ -68,10 +68,12 @@ class WindowManager:
         return result
 
     def get_missing_publishfieldid_paths(self) -> list[str]:
-        """Identify mods lacking a Publish Field ID (Steam Workshop ID)."""
+        """Identify Steam Workshop / SteamCMD mods lacking a Publish Field ID."""
         ignored_mods = IgnoreManager.load_ignored_mods()
         result: list[str] = []
         for path, mod in self._metadata_controller.mods_metadata.items():
+            if mod.mod_type not in (ModType.STEAM_WORKSHOP, ModType.STEAM_CMD):
+                continue
             if mod.published_file_id is not None:
                 continue
             if isinstance(mod, AboutXmlMod):
