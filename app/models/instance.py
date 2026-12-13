@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import msgspec
 
@@ -34,3 +35,6 @@ class Instance(msgspec.Struct):
         ""  # Custom instance folder path, empty = use default
     )
     initial_setup: bool = True
+    # Active mod list dividers for this instance:
+    # list of {uuid, name, collapsed, index, anchor_package_ids?, next_package_id?, after_package_id?}
+    active_mods_dividers: list[dict[str, Any]] = msgspec.field(default_factory=list)

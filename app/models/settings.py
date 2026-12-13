@@ -258,12 +258,29 @@ class Settings(QObject):
         # Color Picker Custom Colors (Store as hex)
         self.color_picker_custom_colors: list[str] = []
 
-        # Active mod list dividers: list of {uuid, name, collapsed, index}
-        self.active_mods_dividers: list[dict[str, Any]] = []
+        # Fallback storage when current_instance is temporarily absent from instances
+        self._fallback_dividers: list[dict[str, Any]] = []
 
         # Accumulates human-readable warnings from the last model-level
         # steam integration validation so the UI can show them on dialog open.
         self._steam_integration_warnings: list[str] = []
+
+    @property
+    def active_mods_dividers(self) -> list[dict[str, Any]]:
+        """Return active mod list dividers for the current instance."""
+        instance = self.instances.get(self.current_instance)
+        if instance is not None:
+            return instance.active_mods_dividers
+        return self._fallback_dividers
+
+    @active_mods_dividers.setter
+    def active_mods_dividers(self, value: list[dict[str, Any]]) -> None:
+        """Store active mod list dividers on the current instance."""
+        instance = self.instances.get(self.current_instance)
+        if instance is not None:
+            instance.active_mods_dividers = value
+        else:
+            self._fallback_dividers = value
 
     @property
     def aux_db_path(self) -> Path:
@@ -606,17 +623,10 @@ class Settings(QObject):
         return " ".join(value)
 
     def _from_dict(self, data: dict[str, Any]) -> None:
-        special_attributes = ["instances"]
-
-        for key, value in data.items():
-            if key in special_attributes:
-                continue
-            if not hasattr(self, key):
-                continue
-            setattr(self, key, value)
+        special_attributes = ["instances", "active_mods_dividers"]
 
         if "instances" in data:
-            # Convert to Instance objects
+            # Convert to Instance objects first so per-instance properties resolve
             instances = {}
             for instance_name, instance_data in data["instances"].items():
                 if isinstance(instance_data, Instance):
@@ -632,6 +642,23 @@ class Settings(QObject):
                         f"Instance data for {instance_name} is not a valid type: {type(instance_data)}"
                     )
             self.instances = instances
+
+        for key, value in data.items():
+            if key in special_attributes:
+                continue
+            if not hasattr(self, key):
+                continue
+            setattr(self, key, value)
+
+        # Migrate legacy global active_mods_dividers onto the current instance
+        # only when the instance has not yet stored its own dividers.
+        legacy_dividers = data.get("active_mods_dividers")
+        if (
+            isinstance(legacy_dividers, list)
+            and legacy_dividers
+            and not self.active_mods_dividers
+        ):
+            self.active_mods_dividers = legacy_dividers
 
     def _to_dict(self, skip_private: bool = True) -> dict[str, Any]:
         special_attributes = ["instances"]

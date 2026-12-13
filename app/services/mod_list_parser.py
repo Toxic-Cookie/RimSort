@@ -1,12 +1,13 @@
 """Parse RimWorld and RimSort mod list files."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from json import JSONDecodeError
 from pathlib import Path
 from typing import Any, Literal
 
 from loguru import logger
 
+from app.models.divider import extract_dividers_from_xml_text, normalize_dividers
 from app.models.metadata.metadata_factory import value_extractor
 from app.utils.schema import validate_rimworld_mods_list
 from app.utils.xml import xml_path_to_json
@@ -24,6 +25,7 @@ class ParsedModList:
     game_version: str | None
     known_expansions: list[str]
     source_format: SourceFormat
+    dividers: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _normalize_package_ids(raw: Any) -> list[str]:
@@ -77,11 +79,15 @@ def _parse_json_mod_list(data: dict[str, Any]) -> ParsedModList:
     known = data.get("knownExpansions", [])
     if not isinstance(known, list):
         known = _normalize_package_ids(known)
+    raw_dividers = data.get("dividers")
+    if raw_dividers is None and isinstance(data.get("rimsortSnapshot"), dict):
+        raw_dividers = data["rimsortSnapshot"].get("dividers")
     return ParsedModList(
         package_ids=_normalize_package_ids(data["activeMods"]),
         game_version=str(version) if version is not None else None,
         known_expansions=[str(x) for x in known],
         source_format="rimsort_json",
+        dividers=normalize_dividers(raw_dividers),
     )
 
 
@@ -132,10 +138,13 @@ def parse_mod_list_file(path: str | Path) -> ParsedModList:
 
     if preview.startswith(("<?xml", "<")):
         try:
+            raw_xml = file_path.read_text(encoding="utf-8-sig")
             data = xml_path_to_json(str(file_path))
         except Exception as exc:
             raise ModListFormatError(f"Invalid XML: {exc}") from exc
-        return _parse_xml_mod_list(file_path, data)
+        parsed = _parse_xml_mod_list(file_path, data)
+        parsed.dividers = extract_dividers_from_xml_text(raw_xml)
+        return parsed
 
     raise ModListFormatError(
         "Unrecognized mod list format. Expected RimWorld ModsConfig XML or RimSort JSON."

@@ -5,6 +5,7 @@ import stat
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from xml.dom import minidom
@@ -165,13 +166,19 @@ def _write_xml_atomically(path: str, xml: str) -> None:
 
 
 def json_to_xml_write(
-    data: dict[str, Any], path: str, raise_errs: bool = False
+    data: dict[str, Any],
+    path: str,
+    raise_errs: bool = False,
+    postprocess: Callable[[str], str] | None = None,
 ) -> None:
     """
     Write dictionary data to an XML file atomically.
 
     :param data: Dictionary data to write.
     :param path: Path to write the XML file to.
+    :param raise_errs: Whether to re-raise exceptions on write errors.
+    :param postprocess: Optional transform applied to the pretty-printed XML text
+        before writing atomically.
     """
     logger.debug("Started writing dictionary to XML")
     try:
@@ -180,7 +187,10 @@ def json_to_xml_write(
         rough_string = ET.tostring(root, encoding="utf-8")
         # Use minidom for pretty printing since ET doesn't have pretty_print
         reparsed = minidom.parseString(rough_string)
-        _write_xml_atomically(path, reparsed.toprettyxml(indent="  ", encoding=None))
+        xml_text = reparsed.toprettyxml(indent="  ", encoding=None)
+        if postprocess is not None:
+            xml_text = postprocess(xml_text)
+        _write_xml_atomically(path, xml_text)
     except Exception as e:
         if raise_errs:
             raise

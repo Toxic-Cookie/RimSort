@@ -1,6 +1,7 @@
 """Dialog for browsing and comparing mod list history snapshots."""
 
 from collections.abc import Callable
+from typing import Any
 
 from loguru import logger
 from PySide6.QtCore import Qt
@@ -36,7 +37,7 @@ class ModlistHistoryPanel(QDialog):
     def __init__(
         self,
         history_service: ModlistHistoryService,
-        restore_callback: Callable[[list[str]], None],
+        restore_callback: Callable[[list[str], list[dict[str, Any]]], None],
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -260,7 +261,7 @@ class ModlistHistoryPanel(QDialog):
         if confirmed != self.tr("Restore"):
             return
         try:
-            self._restore_callback(list(snap.active_package_ids))
+            self._restore_callback(list(snap.active_package_ids), list(snap.dividers))
         except Exception:
             logger.exception("Failed to restore mod list snapshot")
             dialogue.show_warning(

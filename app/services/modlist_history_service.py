@@ -23,7 +23,7 @@ from typing import Any
 from loguru import logger
 
 from app.controllers.metadata_controller import MetadataController
-from app.models.divider import is_divider_uuid
+from app.models.divider import is_divider_uuid, normalize_dividers
 from app.models.settings import Settings
 from app.utils.app_info import AppInfo
 from app.utils.constants import RIMWORLD_PACKAGE_IDS
@@ -72,6 +72,7 @@ class Snapshot:
     active: list[SnapshotEntry]
     inactive: list[SnapshotEntry]
     path: Path
+    dividers: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def active_package_ids(self) -> list[str]:
@@ -186,6 +187,7 @@ class ModlistHistoryService:
         self,
         active_uuids: list[str],
         inactive_uuids: list[str],
+        dividers: list[dict[str, Any]] | None = None,
     ) -> Snapshot | None:
         """Write a snapshot of the current mod setup.
 
@@ -196,9 +198,28 @@ class ModlistHistoryService:
         inactive = self._entries_from_uuids(inactive_uuids)
         active_package_ids = [entry.package_id for entry in active]
         list_id = compute_list_id(active_package_ids)
+        source_dividers = (
+            getattr(self.settings, "active_mods_dividers", [])
+            if dividers is None
+            else dividers
+        )
+        normalized_dividers = normalize_dividers(source_dividers)
 
         existing = self.list_snapshots()
         if existing and existing[0].id == list_id:
+            if existing[0].dividers != normalized_dividers:
+                try:
+                    with open(existing[0].path, "r", encoding="utf-8-sig") as handle:
+                        latest_payload = json.load(handle)
+                    if isinstance(latest_payload, dict):
+                        latest_payload["dividers"] = normalized_dividers
+                        atomic_json_dump(
+                            latest_payload, str(existing[0].path), indent=2
+                        )
+                except (OSError, ValueError, TypeError) as exc:
+                    logger.warning(
+                        f"Could not update dividers on latest snapshot: {exc}"
+                    )
             logger.info(
                 "Mod list unchanged since last snapshot "
                 f"({existing[0].short_id}); skipping history write"
@@ -223,6 +244,7 @@ class ModlistHistoryService:
             "version": game_version,
             "activeMods": active_package_ids,
             "knownExpansions": known_expansions,
+            "dividers": normalized_dividers,
             _META_KEY: {
                 "id": list_id,
                 "shortId": short_id,
@@ -264,6 +286,7 @@ class ModlistHistoryService:
             active=active,
             inactive=inactive,
             path=target,
+            dividers=normalized_dividers,
         )
 
     @staticmethod
@@ -323,6 +346,11 @@ class ModlistHistoryService:
             raise TypeError("snapshot root is not an object")
 
         meta = data.get(_META_KEY)
+        raw_dividers = data.get("dividers")
+        if raw_dividers is None and isinstance(meta, dict):
+            raw_dividers = meta.get("dividers")
+        dividers = normalize_dividers(raw_dividers)
+
         if isinstance(meta, dict):
             active = [
                 self._entry_from_dict(item) for item in meta.get("activeMods", [])
@@ -348,6 +376,7 @@ class ModlistHistoryService:
                 active=active,
                 inactive=inactive,
                 path=path,
+                dividers=dividers,
             )
 
         # Fall back: a plain RimSort JSON mod list without our metadata block.
@@ -372,6 +401,7 @@ class ModlistHistoryService:
             active=active,
             inactive=[],
             path=path,
+            dividers=dividers,
         )
 
     @staticmethod

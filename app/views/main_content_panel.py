@@ -41,7 +41,7 @@ from app.controllers.metadata_controller import (
 from app.controllers.sort_controller import Sorter
 from app.controllers.todds_controller import ToddsController
 from app.models.animations import LoadingAnimation
-from app.models.divider import is_divider_uuid
+from app.models.divider import is_divider_uuid, normalize_dividers
 from app.models.instance import Instance
 from app.models.metadata.metadata_structure import AboutXmlMod, ModType
 from app.models.settings import Settings
@@ -128,6 +128,7 @@ from app.windows.workshop_mod_updater_panel import WorkshopModUpdaterPanel
 class _RestoreSnapshot:
     instance_name: str
     active: tuple[str, ...]
+    dividers: tuple[dict[str, Any], ...] = ()
 
 
 class MainContent(QObject):
@@ -666,28 +667,49 @@ class MainContent(QObject):
         # List error/warnings are automatically recalculated when a mod is inserted/removed from a list
 
     def _insert_data_into_lists(
-        self, active_mods_uuids: list[str], inactive_mods_uuids: list[str]
+        self,
+        active_mods_uuids: list[str],
+        inactive_mods_uuids: list[str],
+        *,
+        dividers: list[dict[str, Any]] | None = None,
+        preserve_live_dividers: bool = True,
+        sync_settings_dividers: bool = True,
     ) -> None:
         """
         Insert active mods and inactive mods into respective mod list widgets.
 
         :param active_mods_uuids: list of active mod uuids
         :param inactive_mods_uuids: list of inactive mod uuids
+        :param dividers: explicit dividers to restore; when ``None``, live UI
+            dividers (if ``preserve_live_dividers`` is True and non-empty) or
+            the current instance's saved dividers are used.
+        :param preserve_live_dividers: snapshot dividers from the current list
+            widget before clearing when ``dividers`` is ``None``.
+        :param sync_settings_dividers: update ``self.settings.active_mods_dividers``
+            in memory with the dividers applied to the rebuilt list.
         """
         logger.info(
             f"Inserting mod data into active [{len(active_mods_uuids)}] and inactive [{len(inactive_mods_uuids)}] mod lists"
         )
-        # Snapshot live divider state before the list is cleared
-        live_dividers = self.mods_panel.active_mods_list.get_dividers_data()
-        if live_dividers:
-            self.settings.active_mods_dividers = live_dividers
-        saved_dividers = self.settings.active_mods_dividers
+        if dividers is not None:
+            target_dividers = normalize_dividers(dividers)
+        elif preserve_live_dividers:
+            live_dividers = self.mods_panel.active_mods_list.get_dividers_data()
+            target_dividers = (
+                live_dividers if live_dividers else self.settings.active_mods_dividers
+            )
+        else:
+            target_dividers = self.settings.active_mods_dividers
+
+        if sync_settings_dividers:
+            self.settings.active_mods_dividers = target_dividers
+
         self.mods_panel.active_mods_list.recreate_mod_list(
             list_type="active", uuids=active_mods_uuids
         )
-        # Restore dividers into the active list
-        if saved_dividers:
-            self.mods_panel.active_mods_list.restore_dividers(saved_dividers)
+        # Restore dividers anchored to their mods in the active list
+        if target_dividers:
+            self.mods_panel.active_mods_list.restore_dividers(target_dividers)
         # Use current UI state from the combobox and button for inactive mods.
         sort_key = ModsPanelSortKey[self.mods_panel.inactive_mods_sort_key]
         descending = self.mods_panel.inactive_sort_descending
@@ -849,9 +871,21 @@ class MainContent(QObject):
             self._restore_snapshot = None
             self.restore_availability_changed.emit(False)
 
-    def _remember_restore_snapshot(self, instance_name: str, active: list[str]) -> None:
+    def _remember_restore_snapshot(
+        self,
+        instance_name: str,
+        active: list[str],
+        dividers: list[dict[str, Any]] | None = None,
+    ) -> None:
         if instance_name == self.settings.current_instance:
-            self._restore_snapshot = _RestoreSnapshot(instance_name, tuple(active))
+            source_dividers = (
+                self.settings.active_mods_dividers if dividers is None else dividers
+            )
+            self._restore_snapshot = _RestoreSnapshot(
+                instance_name,
+                tuple(active),
+                tuple(normalize_dividers(source_dividers)),
+            )
             self.restore_availability_changed.emit(True)
 
     def __repopulate_lists(self) -> None:
@@ -1089,11 +1123,12 @@ class MainContent(QObject):
         )
         # Clear dividers on list clear
         self.settings.active_mods_dividers = []
-        self.settings.save()
         # Disable widgets while inserting
         self.disable_enable_widgets_signal.emit(False)
         # Insert data into lists
-        self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
+        self._insert_data_into_lists(
+            active_mods_uuids, inactive_mods_uuids, dividers=[]
+        )
         # Re-enable widgets after inserting
         self.disable_enable_widgets_signal.emit(True)
 
@@ -1213,15 +1248,9 @@ class MainContent(QObject):
             logger.info(
                 "Finished combining all tiers of mods. Inserting into mod lists!"
             )
-            # Move all dividers to the bottom after sort so the user
-            # can reposition them.  Reset collapsed state so they are visible.
-            saved_dividers = self.mods_panel.active_mods_list.get_dividers_data()
-            bottom = len(new_order)
-            for i, div in enumerate(saved_dividers):
-                div["index"] = bottom + i
-                div["collapsed"] = False
-            self.settings.active_mods_dividers = saved_dividers
-            self.settings.save()
+            # Capture mod-anchored dividers before rebuilding so restore_dividers
+            # re-anchors each divider above the first surviving mod of its section.
+            live_dividers = self.mods_panel.active_mods_list.get_dividers_data()
             # Disable widgets while inserting
             self.disable_enable_widgets_signal.emit(False)
             # Insert data into lists
@@ -1232,6 +1261,7 @@ class MainContent(QObject):
                     for uuid in self.metadata_controller.mods_metadata
                     if uuid not in set(new_order)
                 ],
+                dividers=live_dividers,
             )
             # Enable widgets again after inserting
             self.disable_enable_widgets_signal.emit(True)
@@ -1255,7 +1285,7 @@ class MainContent(QObject):
             mode="open",
             caption="Open RimWorld mod list",
             _dir=str(AppInfo().saved_modlists_folder),
-            _filter="RimWorld mod list (*.rml *.rws *.xml)",
+            _filter="RimWorld mod list (*.rml *.rws *.xml *.json)",
         )
         logger.info(f"Selected path: {file_path}")
         if file_path:
@@ -1271,15 +1301,22 @@ class MainContent(QObject):
                     information=str(exc),
                 )
                 return
-            self._apply_imported_package_ids(parsed.package_ids)
+            self._apply_imported_package_ids(
+                parsed.package_ids, dividers=parsed.dividers
+            )
         else:
             logger.info("USER ACTION: pressed cancel, passing")
 
-    def _apply_imported_package_ids(self, package_ids: list[str]) -> None:
-        """Load a plain list of package IDs into the active/inactive lists.
+    def _apply_imported_package_ids(
+        self,
+        package_ids: list[str],
+        dividers: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Load a list of package IDs (and optional RimSort dividers) into the UI.
 
         Shared by file import and mod list history restore. Only updates the
-        in-memory lists; the user still has to press Save to persist.
+        in-memory mod list; the user still has to press Save to persist
+        ModsConfig.xml.
         """
         (
             active_mods_uuids,
@@ -1288,12 +1325,12 @@ class MainContent(QObject):
             self.missing_mods,
         ) = self.metadata_controller.get_mods_from_list(mod_list=package_ids)
         logger.info("Got new mods according to imported list")
-        # Plain package-ID lists carry no RimSort UI divider metadata. Clear
-        # persisted divider state so dividers from the previously loaded list are
-        # not reinserted at stale numeric positions.
-        self.settings.active_mods_dividers = []
+        imported_dividers = normalize_dividers(dividers)
+        self.settings.active_mods_dividers = imported_dividers
         self.settings.save()
-        self._insert_data_into_lists(active_mods_uuids, inactive_mods_uuids)
+        self._insert_data_into_lists(
+            active_mods_uuids, inactive_mods_uuids, dividers=imported_dividers
+        )
 
         # check if we have duplicate mods, prompt user
         self.__duplicate_mods_prompt()
@@ -1460,8 +1497,11 @@ class MainContent(QObject):
             data = self._import_export_service.collect_active_mods(
                 self.mods_panel.active_mods_list.paths, self.duplicate_mods
             )
+            dividers = self.mods_panel.active_mods_list.get_dividers_data()
             try:
-                self._import_export_service.export_to_xml(data.active_mods, file_path)
+                self._import_export_service.export_to_xml(
+                    data.active_mods, file_path, dividers=dividers
+                )
             except Exception:
                 dialogue.show_fatal_error(
                     title=self.tr("Failed to export to file"),
@@ -1481,14 +1521,18 @@ class MainContent(QObject):
         self.window_manager.register(panel)
         panel.show()
 
-    def _restore_modlist_snapshot(self, package_ids: list[str]) -> None:
-        """Load a history snapshot's active list into the UI (does not save)."""
+    def _restore_modlist_snapshot(
+        self,
+        package_ids: list[str],
+        dividers: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Load a history snapshot's active list and dividers into the UI."""
         self.mods_panel.reset_all_filters_and_search("Active")
         self.mods_panel.reset_all_filters_and_search("Inactive")
         logger.info(
             f"Restoring mod list from history snapshot ({len(package_ids)} active mods)"
         )
-        self._apply_imported_package_ids(package_ids)
+        self._apply_imported_package_ids(package_ids, dividers=dividers)
 
     def _do_import_list_rentry(self) -> None:
         """
@@ -2049,15 +2093,17 @@ class MainContent(QObject):
                 )
                 return False
 
+            live_dividers = self.mods_panel.active_mods_list.get_dividers_data()
             self.active_mods_uuids_last_save = active_mods_uuids
-            self._remember_restore_snapshot(instance_name, active_mods_uuids)
+            self.active_mods_dividers_last_save = live_dividers
+            self._remember_restore_snapshot(
+                instance_name, active_mods_uuids, dividers=live_dividers
+            )
             EventBus().do_save_button_animation_stop.emit()
 
             warnings: list[str] = []
             try:
-                self.settings.active_mods_dividers = (
-                    self.mods_panel.active_mods_list.get_dividers_data()
-                )
+                self.settings.active_mods_dividers = live_dividers
                 self.settings.save()
             except Exception:
                 logger.exception(
@@ -2117,7 +2163,9 @@ class MainContent(QObject):
         inactive = [path for path in mods if path not in active_paths]
         self.disable_enable_widgets_signal.emit(False)
         try:
-            self._insert_data_into_lists(active, inactive)
+            self._insert_data_into_lists(
+                active, inactive, dividers=list(snapshot.dividers)
+            )
             if not active:
                 self.mods_panel.update_count(list_type="Active")
             if not inactive:

@@ -8,7 +8,10 @@ from urllib.parse import urlparse
 from loguru import logger
 
 from app.controllers.metadata_controller import MetadataController
-from app.models.divider import is_divider_uuid
+from app.models.divider import (
+    inject_dividers_comment_into_xml,
+    is_divider_uuid,
+)
 from app.models.metadata.metadata_structure import AboutXmlMod, ModType
 from app.models.settings import Settings
 from app.utils.app_info import AppInfo
@@ -122,18 +125,33 @@ class ImportExportService:
                     pfid_to_preview_url[pfid] = metadata_entry["preview_url"]
         return pfid_to_preview_url
 
-    def export_to_xml(self, active_mods: list[str], file_path: str) -> None:
+    def export_to_xml(
+        self,
+        active_mods: list[str],
+        file_path: str,
+        dividers: list[dict[str, Any]] | None = None,
+    ) -> None:
         """Write mod list to ModsConfig.xml format.
+
+        When ``dividers`` are provided, embeds them as a RimWorld-safe XML
+        comment so RimSort restores divider positions on re-import without
+        affecting RimWorld or other mod managers.
 
         :param active_mods: list of package IDs
         :param file_path: destination file path
+        :param dividers: optional serialized RimSort dividers for this mod list
         :raises Exception: on write failure
         """
         mods_config_data = generate_rimworld_mods_list(
             self.metadata_controller.game_version, active_mods
         )
         target = file_path if file_path.endswith(".xml") else file_path + ".xml"
-        json_to_xml_write(mods_config_data, target)
+        postprocess = (
+            (lambda xml_text: inject_dividers_comment_into_xml(xml_text, dividers))
+            if dividers
+            else None
+        )
+        json_to_xml_write(mods_config_data, target, postprocess=postprocess)
 
     def build_clipboard_report(
         self,

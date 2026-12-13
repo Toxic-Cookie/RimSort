@@ -69,7 +69,13 @@ from sqlalchemy import text
 
 from app.controllers.metadata_controller import MetadataController
 from app.controllers.metadata_db_controller import AuxMetadataController
-from app.models.divider import DividerData, generate_divider_uuid, is_divider_uuid
+from app.models.divider import (
+    DividerData,
+    generate_divider_uuid,
+    is_divider_uuid,
+    normalize_anchor_package_id,
+    resolve_divider_insertion_plan,
+)
 from app.models.filter_state import FilterState
 from app.models.metadata.metadata_structure import AboutXmlMod, ListedMod, ModType
 from app.models.settings import Settings
@@ -3354,35 +3360,90 @@ class ModListWidget(QListWidget):
                 item.setHidden(collapsed or hidden_by_filter)
         self._update_divider_mod_counts()
 
+    def _package_id_for_row(self, row: int) -> str | None:
+        """Return normalized package ID for a mod row, or None for dividers/non-AboutXml."""
+        item = self.item(row)
+        if item is None:
+            return None
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data is None or getattr(data, "is_divider", False):
+            return None
+        path = data["path"]
+        mod = self.metadata_controller.get_mod(path)
+        if isinstance(mod, AboutXmlMod):
+            normalized = normalize_anchor_package_id(str(mod.package_id))
+            return normalized or None
+        return None
+
     def get_dividers_data(self) -> list[dict[str, Any]]:
-        """Return serialisable divider info for persistence."""
-        result = []
-        for i in range(self.count()):
+        """Return serialisable, mod-anchored divider info for persistence."""
+        total = self.count()
+        row_pids: list[str | None] = [self._package_id_for_row(i) for i in range(total)]
+        result: list[dict[str, Any]] = []
+        for i in range(total):
             item = self.item(i)
             data = item.data(Qt.ItemDataRole.UserRole)
-            if getattr(data, "is_divider", False):
-                result.append(
-                    {
-                        "uuid": data.uuid,
-                        "name": data.name,
-                        "collapsed": data.collapsed,
-                        "index": i,
-                    }
-                )
+            if not getattr(data, "is_divider", False):
+                continue
+
+            next_div = self._find_next_divider_index(i + 1)
+            anchor_package_ids: list[str] = []
+            seen_anchors: set[str] = set()
+            for j in range(i + 1, next_div):
+                pid = row_pids[j]
+                if pid and pid not in seen_anchors:
+                    seen_anchors.add(pid)
+                    anchor_package_ids.append(pid)
+
+            next_package_id: str | None = None
+            for j in range(i + 1, total):
+                pid = row_pids[j]
+                if pid:
+                    next_package_id = pid
+                    break
+
+            after_package_id: str | None = None
+            for j in range(i - 1, -1, -1):
+                pid = row_pids[j]
+                if pid:
+                    after_package_id = pid
+                    break
+
+            entry: dict[str, Any] = {
+                "uuid": data.uuid,
+                "name": data.name,
+                "collapsed": data.collapsed,
+                "index": i,
+            }
+            if anchor_package_ids:
+                entry["anchor_package_ids"] = anchor_package_ids
+            if next_package_id:
+                entry["next_package_id"] = next_package_id
+            if after_package_id:
+                entry["after_package_id"] = after_package_id
+            result.append(entry)
         return result
 
     def restore_dividers(self, dividers: list[dict[str, Any]]) -> None:
-        """Re-insert dividers at saved positions after a list rebuild."""
+        """Re-insert dividers anchored to their mods after a list rebuild."""
         if not dividers:
             return
+        active_package_ids: list[str] = []
+        for row in range(self.count()):
+            pid = self._package_id_for_row(row)
+            active_package_ids.append(pid or "")
+
+        insertion_plan = resolve_divider_insertion_plan(dividers, active_package_ids)
+        if not insertion_plan:
+            return
+
         # Disconnect model signals to avoid handle_rows_inserted duplicating uuids
         try:
             self.model().rowsInserted.disconnect(self.handle_rows_inserted)
         except TypeError:
             pass
-        sorted_dividers = sorted(dividers, key=lambda d: d.get("index", 0))
-        for div in sorted_dividers:
-            idx = min(div.get("index", 0), self.count())
+        for idx, div in insertion_plan:
+            clamped_idx = min(idx, self.count())
             uuid = div.get("uuid", generate_divider_uuid())
             data = DividerData(
                 uuid=uuid,
@@ -3391,8 +3452,8 @@ class ModListWidget(QListWidget):
             )
             item = CustomListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, data, avoid_emit=True)
-            self.insertItem(idx, item)
-            self.paths.insert(idx, uuid)
+            self.insertItem(clamped_idx, item)
+            self.paths.insert(clamped_idx, uuid)
         # Reconnect model signals
         self.model().rowsInserted.connect(
             self.handle_rows_inserted, Qt.ConnectionType.QueuedConnection

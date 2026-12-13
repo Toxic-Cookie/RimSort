@@ -648,6 +648,8 @@ def _configure_list_for_rebuild(
 ) -> ModListWidget:
     mock_metadata_controller.get_mod.side_effect = mods.get
     widget = _make_active_mod_list(qtbot, mods, paths)
+    controller_mock: Any = widget.metadata_controller
+    controller_mock.get_mod.side_effect = mods.get
     widget.show_tags = False
     widget.show_translation_status = False
     settings_mock: Any = widget.settings
@@ -741,3 +743,46 @@ def test_create_widget_for_selected_colored_item_keeps_selection_highlight(
     assert isinstance(inner, ModListItemInner)
     assert inner._selected is True
     assert inner.styleSheet() == ""
+
+
+def test_dividers_reanchor_to_mods_across_reorder_and_removal(
+    qtbot: Any,
+    mock_metadata_controller: MagicMock,
+) -> None:
+    mods = {
+        "/mods/core": _make_mod("Core", "/mods/core", "ludeon.rimworld"),
+        "/mods/fw": _make_mod("Framework", "/mods/fw", "mod.fw"),
+        "/mods/ce": _make_mod("Combat Extended", "/mods/ce", "ceteam.ce"),
+        "/mods/qol": _make_mod("QoL", "/mods/qol", "mod.qol"),
+    }
+    widget = _configure_list_for_rebuild(
+        qtbot,
+        mock_metadata_controller,
+        mods,
+        ["/mods/core", "/mods/fw", "/mods/ce", "/mods/qol"],
+    )
+    widget.add_divider(1, "Frameworks")
+    widget.add_divider(3, "Combat")
+    saved = widget.get_dividers_data()
+    assert saved[0]["anchor_package_ids"] == ["mod.fw"]
+    assert saved[1]["anchor_package_ids"] == ["ceteam.ce", "mod.qol"]
+
+    # Rebuild in a different order (simulating Sort) with /mods/ce removed
+    widget.recreate_mod_list(
+        list_type="Active", uuids=["/mods/core", "/mods/qol", "/mods/fw"]
+    )
+    widget.restore_dividers(saved)
+
+    labels = []
+    for row in range(widget.count()):
+        data = widget.item(row).data(Qt.ItemDataRole.UserRole)
+        labels.append(
+            f"[{data.name}]" if getattr(data, "is_divider", False) else data["path"]
+        )
+    assert labels == [
+        "/mods/core",
+        "[Combat]",
+        "/mods/qol",
+        "[Frameworks]",
+        "/mods/fw",
+    ]
