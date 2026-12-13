@@ -23,6 +23,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -100,6 +101,7 @@ from app.utils.zip_extractor import (
     get_zip_contents,
 )
 from app.views import dialogue
+from app.views.merge_preview_dialog import MergePreviewDialog
 from app.views.mod_info_panel import ModInfoPanel
 from app.views.mods_panel import (
     ModListWidget,
@@ -231,6 +233,7 @@ class MainContent(QObject):
         EventBus().do_import_mod_list_from_save_file.connect(
             self._do_import_list_from_save_file
         )
+        EventBus().do_merge_mod_list_from_file.connect(self._do_merge_list_file_xml)
         EventBus().do_save_mod_list_as.connect(self._do_export_list_file_xml)
         EventBus().do_export_mod_list_to_clipboard.connect(
             self._do_export_list_clipboard
@@ -1352,6 +1355,93 @@ class MainContent(QObject):
             self.__missing_mods_prompt()
         else:
             logger.info("USER ACTION: pressed cancel, passing")
+
+    def _do_merge_list_file_xml(self) -> None:
+        """
+        Merge mods from a user-selected modlist file into the current active list.
+
+        Unlike import (which replaces), merge computes the union of the current
+        active list and the imported list, shows a preview dialog, then
+        auto-sorts via topological sort.
+        """
+        logger.info("Opening file dialog to select modlist file for merge")
+        file_path = dialogue.show_dialogue_file(
+            mode="open",
+            caption=self.tr("Select mod list to merge"),
+            _dir=str(AppInfo().saved_modlists_folder),
+            _filter="RimWorld mod list (*.rml *.rws *.xml)",
+        )
+        if not file_path:
+            logger.info("USER ACTION: pressed cancel, passing")
+            return
+
+        self.mods_panel.reset_all_filters_and_search("Active")
+        self.mods_panel.reset_all_filters_and_search("Inactive")
+
+        logger.info(f"Parsing modlist for merge: {file_path}")
+        try:
+            parsed = parse_mod_list_file(file_path)
+        except ModListFormatError as exc:
+            dialogue.show_warning(
+                title=self.tr("Import failed"),
+                text=self.tr("Could not read the selected mod list file."),
+                information=str(exc),
+            )
+            return
+
+        (
+            imported_active_uuids,
+            _imported_inactive_uuids,
+            new_duplicate_mods,
+            missing_mods,
+        ) = self.metadata_controller.get_mods_from_list(mod_list=parsed.package_ids)
+
+        current_active = list(self.mods_panel.active_mods_list.paths)
+        current_active_set = {u for u in current_active if not is_divider_uuid(u)}
+
+        new_mods = [
+            u
+            for u in imported_active_uuids
+            if not is_divider_uuid(u) and u not in current_active_set
+        ]
+        already_present = [
+            u
+            for u in imported_active_uuids
+            if not is_divider_uuid(u) and u in current_active_set
+        ]
+
+        preview = MergePreviewDialog(
+            new_mods=new_mods,
+            already_present=already_present,
+            missing_packageids=missing_mods,
+            metadata_controller=self.metadata_controller,
+            source_filename=Path(file_path).name,
+            total_imported=len(imported_active_uuids),
+        )
+        if preview.exec() != QDialog.DialogCode.Accepted:
+            logger.info("USER ACTION: cancelled merge preview")
+            return
+
+        merged_active = current_active + new_mods
+        merged_set = {u for u in merged_active if not is_divider_uuid(u)}
+
+        all_known = set(self.metadata_controller.mods_metadata.keys())
+        updated_inactive = [u for u in all_known if u not in merged_set]
+
+        logger.info(
+            f"Merging: {len(new_mods)} new mods into active list "
+            f"(total: {len(merged_active)})"
+        )
+        self._insert_data_into_lists(merged_active, updated_inactive)
+
+        # Sort before showing any prompts to avoid modal dialog interference
+        self._do_sort()
+
+        self.duplicate_mods = new_duplicate_mods
+        self.__duplicate_mods_prompt()
+
+        self.missing_mods = missing_mods
+        self.__missing_mods_prompt()
 
     def _do_export_list_file_xml(self) -> None:
         """
