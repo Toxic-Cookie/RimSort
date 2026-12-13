@@ -689,7 +689,7 @@ class MainContent(QObject):
         sort_key = ModsPanelSortKey[self.mods_panel.inactive_mods_sort_key]
         descending = self.mods_panel.inactive_sort_descending
         self.mods_panel.inactive_mods_list.recreate_mod_list_and_sort(
-            list_type="inactive",
+            list_type="Inactive",
             uuids=inactive_mods_uuids,
             key=sort_key,
             descending=descending,
@@ -1937,70 +1937,78 @@ class MainContent(QObject):
         """Return whether the proposed list was written to ModsConfig.xml."""
         logger.info("Saving current active mods to ModsConfig.xml")
         try:
-            if not self._confirm_official_content_save():
-                return False
-            data = self._import_export_service.collect_active_mods(
-                self.mods_panel.active_mods_list.paths, self.duplicate_mods
-            )
-            active_mods_uuids, inactive_mods_uuids, _, _ = (
-                self.metadata_controller.get_mods_from_list(mod_list=data.active_mods)
-            )
-            instance_name = self.settings.current_instance
-            self._import_export_service.save_to_mods_config(data.active_mods)
-        except Exception:
-            logger.exception("Could not save active mods")
-            dialogue.show_fatal_error(
-                title=self.tr("Could not save active mods"),
-                text=self.tr("Failed to save active mods to file:"),
-                details=traceback.format_exc(),
-            )
-            return False
-
-        self.active_mods_uuids_last_save = active_mods_uuids
-        self._remember_restore_snapshot(instance_name, active_mods_uuids)
-        EventBus().do_save_button_animation_stop.emit()
-
-        warnings: list[str] = []
-        try:
-            self.settings.active_mods_dividers = (
-                self.mods_panel.active_mods_list.get_dividers_data()
-            )
-            self.settings.save()
-        except Exception:
-            logger.exception(
-                "Failed to save RimSort settings after writing ModsConfig.xml"
-            )
-            warnings.append(
-                self.tr(
-                    "Recent RimSort settings changes may be lost when you close the app. Try <b>Save</b> again before quitting if you want to keep them."
-                )
-            )
-
-        if self.settings.modlist_history_enabled:
             try:
-                self._modlist_history_service.write_snapshot(
-                    active_mods_uuids, inactive_mods_uuids
+                if not self._confirm_official_content_save():
+                    return False
+                data = self._import_export_service.collect_active_mods(
+                    self.mods_panel.active_mods_list.paths, self.duplicate_mods
                 )
+                active_mods_uuids, inactive_mods_uuids, _, _ = (
+                    self.metadata_controller.get_mods_from_list(
+                        mod_list=data.active_mods
+                    )
+                )
+                instance_name = self.settings.current_instance
+                self._import_export_service.save_to_mods_config(data.active_mods)
             except Exception:
-                logger.exception("Failed to write mod list history snapshot")
+                logger.exception("Could not save active mods")
+                dialogue.show_fatal_error(
+                    title=self.tr("Could not save active mods"),
+                    text=self.tr("Failed to save active mods to file:"),
+                    details=traceback.format_exc(),
+                )
+                return False
+
+            self.active_mods_uuids_last_save = active_mods_uuids
+            self._remember_restore_snapshot(instance_name, active_mods_uuids)
+            EventBus().do_save_button_animation_stop.emit()
+
+            warnings: list[str] = []
+            try:
+                self.settings.active_mods_dividers = (
+                    self.mods_panel.active_mods_list.get_dividers_data()
+                )
+                self.settings.save()
+            except Exception:
+                logger.exception(
+                    "Failed to save RimSort settings after writing ModsConfig.xml"
+                )
                 warnings.append(
                     self.tr(
-                        "This save may be missing from Mod List History. Try <b>Save</b> again if you want to record it."
+                        "Recent RimSort settings changes may be lost when you close the app. Try <b>Save</b> again before quitting if you want to keep them."
                     )
                 )
 
-        if warnings:
-            if for_launch:
-                warnings.append(
-                    self.tr("Click <b>OK</b> to continue launching RimWorld.")
+            if self.settings.modlist_history_enabled:
+                try:
+                    self._modlist_history_service.write_snapshot(
+                        active_mods_uuids, inactive_mods_uuids
+                    )
+                except Exception:
+                    logger.exception("Failed to write mod list history snapshot")
+                    warnings.append(
+                        self.tr(
+                            "This save may be missing from Mod List History. Try <b>Save</b> again if you want to record it."
+                        )
+                    )
+
+            if warnings:
+                if for_launch:
+                    warnings.append(
+                        self.tr("Click <b>OK</b> to continue launching RimWorld.")
+                    )
+                dialogue.show_warning(
+                    title=self.tr("Mod list saved with warnings"),
+                    text=self.tr("Your RimWorld mod list was saved."),
+                    information="<br><br>".join(warnings),
                 )
-            dialogue.show_warning(
-                title=self.tr("Mod list saved with warnings"),
-                text=self.tr("Your RimWorld mod list was saved."),
-                information="<br><br>".join(warnings),
-            )
-        logger.info("Finished saving active mods to ModsConfig.xml")
-        return True
+            logger.info("Finished saving active mods to ModsConfig.xml")
+            return True
+        finally:
+            if self.mods_panel.active_mods_list.selectedItems():
+                self.mods_panel.active_mods_list.setFocus()
+            elif self.mods_panel.inactive_mods_list.selectedItems():
+                self.mods_panel.inactive_mods_list.setFocus()
 
     def _do_restore(self) -> None:
         """Restore the current instance's last saved mod lists."""

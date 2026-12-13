@@ -3,7 +3,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from PySide6.QtCore import QModelIndex, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QModelIndex, QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QDropEvent
 from PySide6.QtWidgets import QListWidget, QListWidgetItem
 
@@ -638,3 +638,103 @@ def test_tags_label_not_separate_window(
     assert floated_after_update, "update_tags_label() never ran during construction"
     assert not any(floated_after_update)
     assert not widget.mod_tags_label.isHidden()
+
+
+def _configure_list_for_rebuild(
+    qtbot: Any,
+    mock_metadata_controller: MagicMock,
+    mods: dict[str, AboutXmlMod],
+    paths: list[str],
+) -> ModListWidget:
+    mock_metadata_controller.get_mod.side_effect = mods.get
+    widget = _make_active_mod_list(qtbot, mods, paths)
+    widget.show_tags = False
+    widget.show_translation_status = False
+    widget.settings.aux_db_path = str(AppInfo().databases_folder / "aux_metadata.db")
+    widget.settings.color_background_instead_of_text_toggle = True
+    widget.settings.mod_type_filter = False
+    widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+    return widget
+
+
+def test_recreate_mod_list_preserves_multi_selection_and_current_item(
+    qtbot: Any,
+    mock_metadata_controller: MagicMock,
+) -> None:
+    mods = {
+        "/mods/a": _make_mod("Alpha", "/mods/a", "mod.a"),
+        "/mods/b": _make_mod("Beta", "/mods/b", "mod.b"),
+        "/mods/c": _make_mod("Gamma", "/mods/c", "mod.c"),
+    }
+    widget = _configure_list_for_rebuild(
+        qtbot, mock_metadata_controller, mods, ["/mods/a", "/mods/b", "/mods/c"]
+    )
+    widget.item(0).setSelected(True)
+    widget.item(2).setSelected(True)
+    widget.setCurrentItem(widget.item(2))
+
+    widget.recreate_mod_list(list_type="Active", uuids=["/mods/c", "/mods/b", "/mods/a"])
+
+    selected_paths = {
+        item.data(Qt.ItemDataRole.UserRole)["path"] for item in widget.selectedItems()
+    }
+    assert selected_paths == {"/mods/a", "/mods/c"}
+    curr = widget.currentItem()
+    assert curr is not None
+    assert curr.data(Qt.ItemDataRole.UserRole)["path"] == "/mods/c"
+
+
+def test_filtered_colored_mod_dims_and_stays_dimmed(qtbot: Any) -> None:
+    widget = _make_item_inner(qtbot, soft_warning=False)
+    widget.settings.color_background_instead_of_text_toggle = True
+    color = QColor("#ff0000")
+
+    item = _make_item_for_repolish({"errors": "", "warnings": "", "soft": False})
+    data = item.data(Qt.ItemDataRole.UserRole)
+    data.mod_color = color
+    data.filtered = True
+
+    widget.repolish(item)
+    assert widget.main_label.objectName() == "ListItemLabelFiltered"
+    assert widget.styleSheet() == ""
+    assert widget.mod_color == color
+
+    widget.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert widget.styleSheet() == ""
+
+    widget.set_selected(True)
+    widget.set_selected(False)
+    assert widget.styleSheet() == ""
+
+    data.filtered = False
+    widget.repolish(item)
+    assert widget.main_label.objectName() == "ListItemLabelCustomColor"
+    assert widget.styleSheet() != ""
+
+    data.filtered = True
+    data.mod_color = None
+    widget.repolish(item)
+    assert widget.mod_color is None
+    assert widget.styleSheet() == ""
+
+
+def test_create_widget_for_selected_colored_item_keeps_selection_highlight(
+    qtbot: Any,
+    mock_metadata_controller: MagicMock,
+) -> None:
+    mods = {"/mods/a": _make_mod("Alpha", "/mods/a", "mod.a")}
+    list_widget = _configure_list_for_rebuild(
+        qtbot, mock_metadata_controller, mods, ["/mods/a"]
+    )
+    list_widget.recreate_mod_list(list_type="Active", uuids=["/mods/a"])
+
+    item = list_widget.item(0)
+    data = item.data(Qt.ItemDataRole.UserRole)
+    data.mod_color = QColor("#00ff00")
+    item.setSelected(True)
+
+    list_widget.create_widget_for_item(item)
+    inner = list_widget.itemWidget(item)
+    assert isinstance(inner, ModListItemInner)
+    assert inner._selected is True
+    assert inner.styleSheet() == ""
