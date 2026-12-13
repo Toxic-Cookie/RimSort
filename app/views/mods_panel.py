@@ -4358,7 +4358,7 @@ class ModsPanel(QWidget):
         """
         self.inactive_mods_sort_key = self.settings.inactive_mods_sort_key
         self.inactive_mods_sort_descending = self.settings.inactive_mods_sort_descending
-        self.inactive_sort_descending = self.inactive_mods_sort_descending
+        self.inactive_sort_descending: bool = self.inactive_mods_sort_descending
         # Select the combo box entry by matching stored enum name to item userData
         try:
             desired_enum = ModsPanelSortKey[self.inactive_mods_sort_key]
@@ -4782,7 +4782,7 @@ class ModsPanel(QWidget):
             if fallback_idx >= 0:
                 self.inactive_mods_sort_combobox.setCurrentIndex(fallback_idx)
         # Sort order toggle (Asc/Desc)
-        self.inactive_sort_descending: bool = self.inactive_mods_sort_descending
+        self.inactive_sort_descending = self.inactive_mods_sort_descending
         self.inactive_mods_sort_order_button: QToolButton = QToolButton()
         self.inactive_mods_sort_order_button.setParent(self)
         self.inactive_mods_sort_order_button.setObjectName("MainUI")

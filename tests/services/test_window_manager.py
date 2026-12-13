@@ -49,9 +49,7 @@ class TestWindowManagerMissingPublishFieldId:
             ),
             "/local/mod": _make_about_mod("local.mod", ModType.LOCAL, None),
             "/git/mod": _make_about_mod("git.mod", ModType.GIT, None),
-            "/ludeon/core": _make_about_mod(
-                "ludeon.rimworld", ModType.LUDEON, None
-            ),
+            "/ludeon/core": _make_about_mod("ludeon.rimworld", ModType.LUDEON, None),
             "/unknown/mod": _make_about_mod("unknown.mod", ModType.UNKNOWN, None),
             "/local/invalid": ListedMod(
                 name="invalid",
@@ -100,9 +98,7 @@ class TestBaseModsPanelRowHasMissingPfid:
         stub = MagicMock()
         stub.editor_model = model
 
-        assert (
-            BaseModsPanel._row_has_missing_pfid(stub, 0, None, False) is expected
-        )
+        assert BaseModsPanel._row_has_missing_pfid(stub, 0, None, False) is expected
 
     def test_non_explicit_mode_returns_false_without_source_column(self) -> None:
         model = QStandardItemModel(1, ColumnIndex.PUBLISHED_FILE_ID.value + 1)

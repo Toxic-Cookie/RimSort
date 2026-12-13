@@ -650,9 +650,10 @@ def _configure_list_for_rebuild(
     widget = _make_active_mod_list(qtbot, mods, paths)
     widget.show_tags = False
     widget.show_translation_status = False
-    widget.settings.aux_db_path = str(AppInfo().databases_folder / "aux_metadata.db")
-    widget.settings.color_background_instead_of_text_toggle = True
-    widget.settings.mod_type_filter = False
+    settings_mock: Any = widget.settings
+    settings_mock.aux_db_path = str(AppInfo().databases_folder / "aux_metadata.db")
+    settings_mock.color_background_instead_of_text_toggle = True
+    settings_mock.mod_type_filter = False
     widget.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
     return widget
 
@@ -673,7 +674,9 @@ def test_recreate_mod_list_preserves_multi_selection_and_current_item(
     widget.item(2).setSelected(True)
     widget.setCurrentItem(widget.item(2))
 
-    widget.recreate_mod_list(list_type="Active", uuids=["/mods/c", "/mods/b", "/mods/a"])
+    widget.recreate_mod_list(
+        list_type="Active", uuids=["/mods/c", "/mods/b", "/mods/a"]
+    )
 
     selected_paths = {
         item.data(Qt.ItemDataRole.UserRole)["path"] for item in widget.selectedItems()

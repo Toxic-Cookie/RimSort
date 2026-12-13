@@ -66,7 +66,7 @@ def _patch_merge_handler(
                 package_ids=["author.modc"],
                 game_version=None,
                 known_expansions=[],
-                source_format="xml",
+                source_format="mods_config_xml",
             ),
         ),
         patch.object(MergePreviewDialog, "exec", return_value=dialog_result),
