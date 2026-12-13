@@ -8,6 +8,7 @@ from app.utils.generic import (
     check_valid_http_git_url,
     extract_git_dir_name,
     extract_git_user_or_org,
+    open_url_browser,
     platform_specific_open,
     restart_application,
 )
@@ -252,3 +253,63 @@ class TestApplyLaunchPrefix:
             "/games/RimWorld",
             ["-a"],
         )
+
+
+class TestOpenUrlBrowser:
+    def test_linux_uses_xdg_open_with_cleared_ld_library_path(self) -> None:
+        url = "https://rimsort.github.io/RimSort/"
+        with (
+            patch("app.utils.generic.sys") as mock_sys,
+            patch("app.utils.generic.subprocess.Popen") as popen,
+            patch("app.utils.generic.webbrowser.open") as wb_open,
+        ):
+            mock_sys.platform = "linux"
+            open_url_browser(url)
+
+            popen.assert_called_once()
+            args, kwargs = popen.call_args
+            assert args == (["xdg-open", url],)
+            assert kwargs["env"]["LD_LIBRARY_PATH"] == ""
+            wb_open.assert_not_called()
+
+    def test_darwin_uses_open(self) -> None:
+        url = "https://rimsort.github.io/RimSort/"
+        with (
+            patch("app.utils.generic.sys") as mock_sys,
+            patch("app.utils.generic.subprocess.Popen") as popen,
+            patch("app.utils.generic.webbrowser.open") as wb_open,
+        ):
+            mock_sys.platform = "darwin"
+            open_url_browser(url)
+
+            popen.assert_called_once_with(["open", url])
+            wb_open.assert_not_called()
+
+    @pytest.mark.parametrize("platform", ["win32", "freebsd"])
+    def test_windows_and_other_platforms_use_webbrowser(self, platform: str) -> None:
+        url = "https://rimsort.github.io/RimSort/"
+        with (
+            patch("app.utils.generic.sys") as mock_sys,
+            patch("app.utils.generic.subprocess.Popen") as popen,
+            patch("app.utils.generic.webbrowser.open") as wb_open,
+        ):
+            mock_sys.platform = platform
+            open_url_browser(url)
+
+            popen.assert_not_called()
+            wb_open.assert_called_once_with(url)
+
+    def test_popen_failure_falls_back_to_webbrowser(self) -> None:
+        url = "https://rimsort.github.io/RimSort/"
+        with (
+            patch("app.utils.generic.sys") as mock_sys,
+            patch(
+                "app.utils.generic.subprocess.Popen",
+                side_effect=OSError("xdg-open missing"),
+            ),
+            patch("app.utils.generic.webbrowser.open") as wb_open,
+        ):
+            mock_sys.platform = "linux"
+            open_url_browser(url)
+
+            wb_open.assert_called_once_with(url)

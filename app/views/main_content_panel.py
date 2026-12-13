@@ -5,7 +5,6 @@ import sys
 import tempfile
 import time
 import traceback
-import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -1865,7 +1864,7 @@ class MainContent(QObject):
                     "The URL has been copied to your clipboard:<br><br>{ret}"
                 ).format(ret=ret),
             )
-            webbrowser.open(ret)
+            open_url_browser(ret)
         else:
             dialogue.show_warning(
                 title=self.tr("Failed to upload file."),

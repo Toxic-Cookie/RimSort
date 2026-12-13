@@ -29,7 +29,12 @@ from app.utils.app_info import AppInfo
 from app.utils.aux_db_utils import auxdb_get_mod_tags
 from app.utils.custom_list_widget_item import CustomListWidgetItem
 from app.utils.event_bus import EventBus
-from app.utils.generic import format_file_size, platform_specific_open, scanpath
+from app.utils.generic import (
+    format_file_size,
+    open_url_browser,
+    platform_specific_open,
+    scanpath,
+)
 from app.utils.github.models import CacheBase, GitHubModEntry, GitHubReleaseCache
 from app.utils.github.provider import GitHubProvider, _releases_from_json
 from app.utils.mod_info import UNKNOWN, ModInfo
@@ -82,13 +87,7 @@ class ClickablePathLabel(QLabel):
         if event.button() == Qt.MouseButton.LeftButton and self.path and self.clickable:
             # If path looks like a URL, open in browser
             if self.path.startswith("http://") or self.path.startswith("https://"):
-                import webbrowser
-
-                try:
-                    webbrowser.open(self.path)
-                    logger.info(f"Opening URL: {self.path}")
-                except Exception as e:
-                    logger.error(f"Failed to open URL {self.path}: {e}")
+                open_url_browser(self.path)
             else:
                 try:
                     path_obj = Path(self.path)
